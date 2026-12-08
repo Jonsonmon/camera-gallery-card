@@ -14,8 +14,13 @@
  *
  * Audit C4: combined-mode deletion only flows through the sensor's
  * delete service. A media-source URI in combined mode is intentionally
- * not deletable — that's a property the gate enforces, not a bug. If a
- * future PR adds media-source deletion, this file is the seam.
+ * not deletable — that's a property the gate enforces, not a bug.
+ *
+ * Media mode: items of HA's default local media folder
+ * (`media-source://media_source/local/<p>`) are deletable through
+ * `delete_service`, mapped to `/media/<p>`. Other media-source roots can't
+ * be mapped to a filesystem path from the frontend, so they stay
+ * non-deletable.
  */
 
 import { DELETE_PREFIX_NORMALIZED } from "../const";
@@ -23,6 +28,29 @@ import type { CameraGalleryCardConfig } from "../config/normalize";
 import type { HomeAssistant } from "../types/hass";
 import { frigateEventIdFromSrc, isFrigateRoot } from "../util/frigate";
 import { parseServiceParts, toFsPath } from "./sensor-source";
+import { thumbItemPath } from "./thumb-actions";
+
+/** HA's default `local` media directory, as a media-source URI. */
+const LOCAL_MEDIA_URI_PREFIX = "media-source://media_source/local/";
+/** Where `LOCAL_MEDIA_URI_PREFIX` items live on the HA host. */
+const LOCAL_MEDIA_DELETE_PREFIX = "/media/";
+
+/** `true` for an item of HA's default local media folder (`/media`). */
+function isLocalMediaItem(src: string | undefined): boolean {
+  return typeof src === "string" && src.startsWith(LOCAL_MEDIA_URI_PREFIX);
+}
+
+/** Filesystem path to delete, plus the folder it must stay inside. */
+function deleteTarget(src: string): { fsPath: string; prefix: string } {
+  return isLocalMediaItem(src)
+    ? { fsPath: thumbItemPath(src), prefix: LOCAL_MEDIA_DELETE_PREFIX }
+    : { fsPath: toFsPath(src), prefix: DELETE_PREFIX_NORMALIZED };
+}
+
+/** Inside `prefix` and with no `..` segment that could climb out of it. */
+function isSafeDeletePath(fsPath: string, prefix: string): boolean {
+  return fsPath.startsWith(prefix) && !fsPath.split("/").includes("..");
+}
 
 export interface CanDeleteArgs {
   /** The src field from a CardItem. */
@@ -65,8 +93,12 @@ export function canDeleteItem(args: CanDeleteArgs): boolean {
   if (!src) return false;
   // Frigate path — works in any mode where the item is a Frigate event.
   if (isFrigateDeleteEligible(src, config)) return true;
-  // Sensor / combined-sensor-backed path.
+  // Media mode: items of HA's default local media folder (/media).
   const mode = config?.source_mode;
+  if (mode === "media" && isLocalMediaItem(src)) {
+    return parseServiceParts(config?.delete_service) !== null;
+  }
+  // Sensor / combined-sensor-backed path.
   if (mode !== "sensor" && mode !== "combined") return false;
   if (mode === "combined" && !srcEntityMap.has(src)) return false;
   return parseServiceParts(config?.delete_service) !== null;
@@ -133,15 +165,19 @@ export async function deleteItem(args: DeleteItemArgs): Promise<boolean> {
   const sp = parseServiceParts(config?.delete_service);
   if (!sp) return false;
 
-  const fsPath = toFsPath(src);
-  if (!fsPath || !fsPath.startsWith(DELETE_PREFIX_NORMALIZED)) return false;
+  const { fsPath, prefix } = deleteTarget(src);
+  if (!fsPath || !isSafeDeletePath(fsPath, prefix)) return false;
 
   if (config?.delete_confirm) {
     if (!confirm("Are you sure you want to delete this file?")) return false;
   }
 
   try {
-    await hass.callService(sp.domain, sp.service, { path: fsPath });
+    // The `delete.file` integration takes the path as `file`; every other
+    // service (shell_command, script, ...) gets it as `path`.
+    const data =
+      sp.domain === "delete" && sp.service === "file" ? { file: fsPath } : { path: fsPath };
+    await hass.callService(sp.domain, sp.service, data);
     return true;
   } catch {
     return false;

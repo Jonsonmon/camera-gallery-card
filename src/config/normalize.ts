@@ -892,13 +892,15 @@ function inferSourceMode(
 }
 
 /**
- * Apply mode-aware delete gating: pure `media` mode can't delete (URIs
- * aren't filesystem paths), so the delete_service is cleared and the
- * bulk-select UI is suppressed. Other modes rely on `delete_service`
- * being empty to disable delete — no separate flag needed.
+ * Apply mode-aware delete gating. Media mode without a `delete_service` has
+ * nothing to delete with, so bulk-select is suppressed. With a
+ * `delete_service` set, media mode keeps it (and the user's bulk setting):
+ * items of HA's local media folder are deletable through it, see
+ * `canDeleteItem`. Other modes rely on `delete_service` being empty to
+ * disable delete — no separate flag needed.
  */
 function applyDeleteGating(config: CameraGalleryCardConfig): CameraGalleryCardConfig {
-  if (config.source_mode === "media") {
+  if (config.source_mode === "media" && !config.delete_service) {
     return {
       ...config,
       allow_bulk_delete: false,

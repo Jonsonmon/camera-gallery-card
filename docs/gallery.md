@@ -153,6 +153,20 @@ Then in the card editor: **Advanced → Delete services → File sensor** → pi
 > [!NOTE]
 > Sensor delete is path-based. The path must start with `/config/www/` (or resolve from `/local/`). Media-source URIs without a filesystem mapping can't use this path.
 
+### Local media delete (media mode)
+
+In `source_mode: media`, items from Home Assistant's default local media folder (`media-source://media_source/local/…`, i.e. `/media/…` on the host) can be deleted with the same `delete_service`. The card passes the path as `{{ path }}`, limited to `/media/`:
+
+```yaml
+shell_command:
+  gallery_delete: 'rm -f "{{ path }}"'
+```
+
+The [`delete.file`](https://github.com/chomupashchuk/delete-file-home-assistant) custom integration also works: set `delete_service: delete.file` and the card passes the path as `file`. Deleting an item hides it from the gallery straight away, and bulk delete and swipe-to-delete work the same way.
+
+> [!NOTE]
+> Other media-source roots (for example camera integrations) can't be mapped to a filesystem path, so they have no delete button. Frigate items use `frigate_delete_service` as before.
+
 ### Frigate clip delete (rest_command)
 
 For Frigate event items in any source mode. Add a `rest_command` that calls Frigate's `DELETE /api/events/<id>` endpoint:

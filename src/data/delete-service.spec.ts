@@ -18,6 +18,7 @@ const cfg = (overrides: Partial<Config> = {}): Config =>
     ...overrides,
   }) as Config;
 
+const LOCAL_MEDIA_SRC = "media-source://media_source/local/camera/clip.mp4";
 const FRIGATE_SRC = "media-source://frigate/frigate/event/clips/achtertuin/1778250346.47892-y8byzk";
 
 describe("canDeleteItem — matrix gate", () => {
@@ -36,6 +37,46 @@ describe("canDeleteItem — matrix gate", () => {
       canDeleteItem({
         src: "media-source://x/a.mp4",
         config: cfg({ source_mode: "media" }),
+        srcEntityMap: new Map(),
+      })
+    ).toBe(false);
+  });
+
+  it("returns true in media mode for an item of the local media folder", () => {
+    expect(
+      canDeleteItem({
+        src: LOCAL_MEDIA_SRC,
+        config: cfg({ source_mode: "media" }),
+        srcEntityMap: new Map(),
+      })
+    ).toBe(true);
+  });
+
+  it("returns false in media mode for other media-source roots", () => {
+    expect(
+      canDeleteItem({
+        src: "media-source://camera_x/a.mp4",
+        config: cfg({ source_mode: "media" }),
+        srcEntityMap: new Map(),
+      })
+    ).toBe(false);
+  });
+
+  it("returns false in media mode when delete_service is empty", () => {
+    expect(
+      canDeleteItem({
+        src: LOCAL_MEDIA_SRC,
+        config: cfg({ source_mode: "media", delete_service: "" }),
+        srcEntityMap: new Map(),
+      })
+    ).toBe(false);
+  });
+
+  it("returns false for a local media item in combined mode", () => {
+    expect(
+      canDeleteItem({
+        src: LOCAL_MEDIA_SRC,
+        config: cfg({ source_mode: "combined" }),
         srcEntityMap: new Map(),
       })
     ).toBe(false);
@@ -158,6 +199,60 @@ describe("deleteItem", () => {
     expect(ok).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
     expect(hass.serviceCalls).toHaveLength(1);
+  });
+
+  it("deletes a local media item in media mode, passing the /media path", async () => {
+    const hass = makeFakeHass();
+    const ok = await deleteItem({
+      hass,
+      src: LOCAL_MEDIA_SRC,
+      config: cfg({ source_mode: "media" }),
+      srcEntityMap: new Map(),
+      confirm: () => true,
+    });
+    expect(ok).toBe(true);
+    expect(hass.serviceCalls).toEqual([
+      { domain: "shell_command", service: "delete_clip", data: { path: "/media/camera/clip.mp4" } },
+    ]);
+  });
+
+  it("passes the path as `file` to the delete.file service", async () => {
+    const hass = makeFakeHass();
+    const ok = await deleteItem({
+      hass,
+      src: LOCAL_MEDIA_SRC,
+      config: cfg({ source_mode: "media", delete_service: "delete.file" }),
+      srcEntityMap: new Map(),
+      confirm: () => true,
+    });
+    expect(ok).toBe(true);
+    expect(hass.serviceCalls).toEqual([
+      { domain: "delete", service: "file", data: { file: "/media/camera/clip.mp4" } },
+    ]);
+  });
+
+  it("rejects a media path that climbs out of /media with ..", async () => {
+    const hass = makeFakeHass();
+    const ok = await deleteItem({
+      hass,
+      src: "media-source://media_source/local/../config/secrets.yaml",
+      config: cfg({ source_mode: "media" }),
+      srcEntityMap: new Map(),
+    });
+    expect(ok).toBe(false);
+    expect(hass.serviceCalls).toEqual([]);
+  });
+
+  it("rejects a /local path that climbs out of www with ..", async () => {
+    const hass = makeFakeHass();
+    const ok = await deleteItem({
+      hass,
+      src: "/local/../secrets.yaml",
+      config: cfg(),
+      srcEntityMap: new Map(),
+    });
+    expect(ok).toBe(false);
+    expect(hass.serviceCalls).toEqual([]);
   });
 
   it("returns false when hass is null", async () => {
