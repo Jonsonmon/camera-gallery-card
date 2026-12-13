@@ -1,0 +1,58 @@
+name: Fork release
+
+# Builds dist/camera-gallery-card.js and publishes it as a GitHub Release
+# asset, so HACS can install this fork. Fork-only: upstream uses release.yml.
+#
+# Two ways to run:
+#   1. Push a tag starting with "v" (e.g. v1.0.1-fixed).
+#   2. Actions → Fork release → Run workflow → pick a branch, type a tag name.
+#      The tag is created on that branch's latest commit if it doesn't exist.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag / release name (e.g. v1.0.1-fixed)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    if: github.repository != 'TheScubaDiver/camera-gallery-card'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build bundle
+        run: npm run build
+
+      - name: Create release and upload bundle
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          files: dist/camera-gallery-card.js
+          fail_on_unmatched_files: true
+          make_latest: true
